@@ -1,28 +1,87 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>아버지 케어로그 V44.25 · Apple 메모 붙여넣기·저장 복구</title>
-<style>body{font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;background:#f7f7f8;color:#111827;padding:24px}.card{max-width:600px;margin:36px auto;background:white;border-radius:14px;border:1px solid #d9dde3;padding:24px;line-height:1.6}button{padding:10px 16px}</style>
-</head><body><div class="card"><h2>아버지 케어로그</h2><p id="loadStatus">기존 웹앱과 메모 붙여넣기·저장 보완 기능을 불러오는 중입니다.</p><p><small>이번 파일은 기존 GitHub 원본의 안전한 고정 버전을 불러옵니다. 기록을 삭제하거나 수정하지 않습니다.</small></p><button id="retry" hidden onclick="location.reload()">다시 시도</button></div>
-<script>(async()=>{
-'use strict';
-const sourceUrl="https://raw.githubusercontent.com/rjw65tk6yw-lgtm/Father-carelog/7c4e88c9de7f2a4d9f364d83c471dd79eaba1d61/index.html";
-const patches=[{"old":"function watchFamilyRecords(code,author){","new":"let careSummarySnapshotReady=false;\nfunction watchFamilyRecords(code,author){","label":"loading state"},{"old":"  currentCode=nextCode;currentAuthor=nextAuthor;allRows=[];","new":"  currentCode=nextCode;currentAuthor=nextAuthor;allRows=[];careSummarySnapshotReady=false;","label":"reset loading state"},{"old":"    cloudListenerFailed=false;\n    allRows=snap.docs.map","new":"    cloudListenerFailed=false;\n    careSummarySnapshotReady=true;\n    allRows=snap.docs.map","label":"snapshot received"},{"old":"    cloudListenerFailed=true;\n    cloudStatus(\"기록 읽기 실패: \"","new":"    cloudListenerFailed=true;\n    careSummarySnapshotReady=false;\n    scheduleRender();\n    cloudStatus(\"기록 읽기 실패: \"","label":"snapshot failure"},{"old":"function todayRows(){const d=localDate();return allRows.filter(r=>getLogTimeInfo(r).dateKey===d)}","new":"function todayRows(){const d=localDate();return allRows.filter(r=>getLogTimeInfo(r).dateKey===d)}\n// Show the most recent *recorded* day only when the actual calendar day has no rows.\n// This does not change dates or rewrite Firestore records.\nfunction visibleSummaryDay(){\n  const calendarDate=localDate(), calendarRows=todayRows();\n  if(calendarRows.length)return {date:calendarDate,rows:calendarRows,fallback:false};\n  const grouped=groupRowsByDate(allRows).filter(g=>/^\\d{4}-\\d{2}-\\d{2}$/.test(g.date));\n  if(grouped.length){const latest=grouped[grouped.length-1];return {date:latest.date,rows:latest.rows,fallback:true}}\n  return {date:calendarDate,rows:[],fallback:false};\n}","label":"last recorded day fallback"},{"old":"  const today=todayRows();\n  const obj=summaryObj(localDate(),today);\n  const ts=$(\"todaySummary\");\n  if(ts){\n    ts.innerHTML = Object.keys(obj).length\n      ? Object.entries(obj).filter(([k])=>k!==\"요약\").map(([k,v])=>`<span class=\"pill\">${k}: ${v}</span>`).join(\"\") + `<pre class=\"small\">${obj.요약||\"\"}</pre>`\n      : `<span class=\"pill\">오늘 기록 ${today.length}개</span>`;\n  }","new":"  const shown=visibleSummaryDay();\n  const today=shown.rows;\n  const obj=summaryObj(shown.date,today);\n  const ts=$(\"todaySummary\");\n  if(ts){\n    if(!currentCode) {\n      ts.innerHTML='<div class=\"note\">가족 코드로 입장하면 요약을 표시합니다.</div>';\n    } else if(cloudListenerFailed){\n      ts.innerHTML='<div class=\"warnBox\">기록 조회에 실패했습니다. 위쪽 Firebase 상태를 확인해 주세요. 0건으로 간주하지 않습니다.</div>';\n    } else if(!careSummarySnapshotReady){\n      ts.innerHTML='<div class=\"note\">기록을 불러오는 중입니다. 합계가 확인되면 자동으로 표시합니다.</div>';\n    } else if(!allRows.length){\n      ts.innerHTML='<div class=\"note\">저장된 기록이 없습니다. Firebase 읽기 상태를 확인해 주세요.</div>';\n    } else if(!today.length){\n      ts.innerHTML='<div class=\"warnBox\">기록 날짜를 판별하지 못했습니다. 기록의 날짜/시간 형식을 확인해 주세요.</div>';\n    } else {\n      const label=shown.fallback\n        ? `<div class=\"note\"><b>최근 기록일 ${shown.date} 요약</b> · 오늘(${localDate()}) 등록된 기록이 없어 최근 기록을 보여줍니다.</div>`\n        : `<div class=\"note\"><b>오늘 ${shown.date} 기록·요약</b></div>`;\n      ts.innerHTML=label+Object.entries(obj).filter(([k])=>k!==\"요약\").map(([k,v])=>`<span class=\"pill\">${k}: ${escapeHtml(String(v))}</span>`).join(\"\") + `<pre class=\"small\">${escapeHtml(obj.요약||\"\")}</pre>`;\n    }\n  }","label":"correct today's summary display"},{"old":"async function copyTodaySummary(){await navigator.clipboard.writeText(summaryObj(localDate(),todayRows()).요약);alert(\"복사했습니다.\")}","new":"async function copyTodaySummary(){\n  if(!careSummarySnapshotReady || cloudListenerFailed){alert(\"기록 조회를 완료한 뒤 복사하세요.\");return;}\n  const d=visibleSummaryDay();if(!d.rows.length){alert(\"복사할 기록이 없습니다.\");return;}\n  await navigator.clipboard.writeText(summaryObj(d.date,d.rows).요약);alert(`${d.date} 요약을 복사했습니다.`);\n}","label":"summary copy matches displayed day"},{"old":"function downloadTodaySummaryCsv(){download(`아버지_케어로그_오늘요약_${localDate()}.csv`,summaryCsv([summaryObj(localDate(),todayRows())]))}","new":"function downloadTodaySummaryCsv(){\n  if(!careSummarySnapshotReady || cloudListenerFailed){alert(\"기록 조회를 완료한 뒤 저장하세요.\");return;}\n  const d=visibleSummaryDay();if(!d.rows.length){alert(\"저장할 기록이 없습니다.\");return;}\n  download(`아버지_케어로그_요약_${d.date}.csv`,summaryCsv([summaryObj(d.date,d.rows)]));\n}","label":"summary CSV matches displayed day"},{"old":"async function saveTodaySummaryByDate(){await persistDailySummary(summaryObj(localDate(),todayRows()));alert(\"저장했습니다.\")}","new":"async function saveTodaySummaryByDate(){\n  if(!careSummarySnapshotReady || cloudListenerFailed){alert(\"기록 조회를 완료한 뒤 저장하세요.\");return;}\n  const d=visibleSummaryDay();if(!d.rows.length){alert(\"저장할 기록이 없습니다.\");return;}\n  if(d.fallback&&!confirm(`오늘 기록이 없어 ${d.date}의 기존 요약을 저장합니다. 계속할까요?`))return;\n  await persistDailySummary(summaryObj(d.date,d.rows));alert(`${d.date} 요약을 저장했습니다.`);\n}","label":"summary database save respects displayed date"},{"old":"window.addEventListener(\"pageshow\",captureSelectedNoteLink);","new":"window.addEventListener(\"pageshow\",captureSelectedNoteLink);\n// Recalculate local date when Safari is reopened after midnight without a new server read.\nwindow.addEventListener(\"pageshow\",()=>{if(currentCode)scheduleRender();});\ndocument.addEventListener(\"visibilitychange\",()=>{if(!document.hidden&&currentCode)scheduleRender();});","label":"refresh on wake without network read"}];
-patches.push(...[{"old":"  <div class=\"warnBox\">중요: 자동 저장은 하지 않습니다. 메모 선택 후 이 화면의 「선택한 메모 확인·동기화」를 누르고 날짜·건수를 확인해야 Firebase에 저장됩니다. 메모 내용을 다른 앱에서 복사했을 때 잘못된 데이터를 넣지 않도록 하기 위함입니다.</div>\n  <div class=\"row\">\n    <button class=\"primary\" onclick=\"syncPickedAppleNoteFromClipboard()\">선택한 메모 확인·동기화</button>\n    <button onclick=\"showNoteSyncManualInput()\">클립보드 접근이 안 되면</button>\n  </div>\n  <div id=\"noteSyncManualBox\" style=\"display:none;margin-top:10px\">\n    <label>동기화할 Apple 메모 본문 붙여넣기 (클립보드 권한 거부 시)</label>\n    <textarea id=\"noteSyncManualPaste\" placeholder=\"메모 본문을 여기에 붙여넣고 아래 버튼을 누르세요.\"></textarea>\n    <button class=\"primary\" onclick=\"syncPastedAppleNote()\">붙여넣은 메모 확인·동기화</button>\n  </div>","new":"  <div class=\"note\">메모를 복사한 뒤 아래 버튼을 누르세요. 자동 붙여넣기가 허용되지 않으면 직접 붙여넣어도 됩니다. 날짜별 내역을 검토한 후에만 저장합니다.</div>\n  <div class=\"row\">\n    <button class=\"primary\" onclick=\"syncPickedAppleNoteFromClipboard()\">① 선택한 메모 붙여넣기</button>\n  </div>\n  <div id=\"noteSyncManualBox\" style=\"display:none;margin-top:10px\">\n    <label>Apple 메모 원문</label>\n    <textarea id=\"noteSyncManualPaste\" style=\"min-height:200px\" autocapitalize=\"off\" autocomplete=\"off\" spellcheck=\"false\" placeholder=\"여기에 Apple 메모 내용을 붙여넣으세요.\"></textarea>\n    <div class=\"note\">입력 내용은 이 화면에서만 사용합니다. 아래 버튼을 눌러 확인할 때까지 Firebase에 저장하지 않습니다.</div>\n  </div>","label":"paste panel direct opening and no speech option in app"},{"old":"    <button class=\"primary\" onclick=\"importPendingAppleNote()\">대기 중 기록 지금 저장</button>","new":"    <button class=\"primary\" onclick=\"saveCurrentAppleNoteText()\">② 붙여넣은 메모 확인 후 저장</button>","label":"single save button routed to text"},{"old":"async function importPendingAppleNote() {\n  if(noteSyncBusy) return;\n  if(!noteSyncPendingText){noteSyncStatus(\"수신 대기 중인 메모가 없습니다. 먼저 단축어에서 메모를 보내세요.\");return;}\n  const cfg=noteSyncConfig();\n  if(!cfg?.familyCode){\n    show(\"notesync\");\n    if($(\"noteSyncLegacySetup\"))$(\"noteSyncLegacySetup\").open=true;\n    noteSyncStatus(\"처음 한 번만 ‘입장’에서 가족 코드와 기록자를 입력한 뒤 이 화면의 ‘연결 설정 저장’을 눌러 주세요. 이후 ‘대기 중 기록 지금 저장’으로 이어서 저장할 수 있습니다.\");\n    return;\n  }\n  noteSyncBusy=true;","new":"async function importPendingAppleNote() {\n  if(noteSyncBusy) return;\n  if(!noteSyncPendingText){\n    const pasted=String($(\"noteSyncManualPaste\")?.value||\"\").trim();\n    if(pasted){await confirmPickedAppleNote(pasted);return;}\n    noteSyncStatus(\"메모가 아직 입력되지 않았습니다. ‘① 선택한 메모 붙여넣기’를 누르거나 입력창에 붙여넣으세요.\");\n    showNoteSyncManualInput(false);return;\n  }\n  // The previous version required a second, unrelated Notes setup even after\n  // a successful family-room login. Reuse the currently joined family first.\n  const prior=noteSyncConfig();\n  const joinedCode=String(currentCode||\"\").trim();\n  const cfgCode=String(prior?.familyCode||\"\").trim();\n  const enteredCode=val(\"familyCode\");\n  const code=joinedCode||cfgCode||enteredCode;\n  if(!code){\n    noteSyncStatus(\"가족 코드가 설정되지 않았습니다. 한 번만 ‘입장’에서 가족 코드를 입력한 후 다시 저장하세요. 붙여넣은 메모는 유지됩니다.\");\n    return;\n  }\n  const cfg={...(prior||{}),familyCode:code,authorName:currentAuthor||prior?.authorName||val(\"authorName\")||\"가족\",auto:prior?.auto||false};\n  // Remember the active room for the next import; do not reset an existing token.\n  try{localStorage.setItem(NOTE_SYNC_CONFIG_KEY,JSON.stringify(cfg));}catch(_){}\n  noteSyncBusy=true;","label":"fix no saved pending and separate login requirement"},{"old":"    noteSyncPendingText=\"\";\n    // This is also a \"login\" for the selected local family room","new":"    noteSyncPendingText=\"\";\n    if($(\"noteSyncManualPaste\"))$(\"noteSyncManualPaste\").value=\"\";\n    // This is also a \"login\" for the selected local family room","label":"clear pasted text only after success"},{"old":"function showNoteSyncManualInput(){\n  const el=$(\"noteSyncManualBox\"); if(el)el.style.display=\"block\";\n  $(\"noteSyncManualPaste\")?.focus();\n}","new":"function showNoteSyncManualInput(shouldFocus=true){\n  const el=$(\"noteSyncManualBox\");if(el)el.style.display=\"block\";\n  if(shouldFocus)$(\"noteSyncManualPaste\")?.focus();\n}\nasync function saveCurrentAppleNoteText(){\n  if(noteSyncBusy){noteSyncStatus(\"이미 저장 중입니다. 수신 상태에서 결과를 확인하세요.\");return;}\n  const input=String($(\"noteSyncManualPaste\")?.value||\"\").trim();\n  if(input){\n    // A pasted note must be usable without a separate receive/pending step.\n    await confirmPickedAppleNote(input);\n  }else{\n    await importPendingAppleNote();\n  }\n}","label":"route pasted input to save without pending state"},{"old":"async function syncPickedAppleNoteFromClipboard(){\n  // iOS Safari requires a user gesture for Clipboard reads; this function is invoked by a button.\n  try{\n    if(!navigator.clipboard?.readText)throw Error(\"이 브라우저에서는 클립보드 읽기가 지원되지 않습니다.\");\n    const raw=await navigator.clipboard.readText();\n    await confirmPickedAppleNote(raw);\n  }catch(e){\n    showNoteSyncManualInput();\n    noteSyncStatus(\"클립보드 자동 읽기에 실패했습니다. iOS가 ‘붙여넣기 허용’을 요청하면 허용하거나, 아래 입력란을 길게 눌러 직접 붙여넣은 뒤 동기화하세요.\\n\"+String(e?.message||e));\n  }\n}","new":"async function syncPickedAppleNoteFromClipboard(){\n  // Single tap: open the paste box and attempt to fill it from Shortcuts' clipboard.\n  // Do not focus first, to avoid bringing up the iOS text-selection/speak menu.\n  showNoteSyncManualInput(false);\n  noteSyncStatus(\"메모 내용을 붙여넣거나 자동 붙여넣기를 허용하세요. 이후 ②를 누르면 날짜별 미리보기 후 저장합니다.\");\n  try{\n    if(!navigator.clipboard?.readText)return;\n    const raw=await navigator.clipboard.readText();\n    if(!String(raw||\"\").trim())return;\n    $(\"noteSyncManualPaste\").value=raw;\n    noteSyncStatus(`메모 내용 ${raw.length.toLocaleString()}자 붙여넣기 완료 · 아직 저장하지 않았습니다. ②를 눌러 날짜를 확인하고 저장하세요.`);\n  }catch(_){\n    noteSyncStatus(\"자동 붙여넣기를 사용할 수 없습니다. 아래 입력창에 길게 눌러 ‘붙여넣기’를 선택하세요. iOS의 시스템 편집 메뉴는 웹앱에서 변경할 수 없습니다.\");\n  }\n}","label":"tap paste, no OS speak prompt from textarea focus"}]);
-const status=document.getElementById('loadStatus');
-try{
-  const response=await fetch(sourceUrl,{mode:'cors',cache:'force-cache'});
-  if(!response.ok)throw new Error('GitHub 원본 접근 불가 (HTTP '+response.status+')');
-  let html=await response.text();
-  if(html.length<120000 || !html.includes('V44.23') || !html.includes('function watchFamilyRecords(code,author)'))throw new Error('원본 검증 실패: V44.23 코드가 아닙니다');
-  for(const patch of patches){
-    const i=html.indexOf(patch.old);
-    if(i<0||html.indexOf(patch.old,i+patch.old.length)>=0)throw new Error('수정 대상 확인 실패: '+patch.label);
-    html=html.slice(0,i)+patch.new+html.slice(i+patch.old.length);
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f7f8">
+<title>아버지 케어로그 · 메모 단축어 진입 보완</title>
+<style>
+  body{background:#f7f7f8;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;margin:0;padding:28px 18px}
+  .notice{max-width:520px;margin:24px auto;padding:20px;background:white;border:1px solid #dde1e6;border-radius:16px}
+  h1{font-size:20px;margin:0 0 12px}p{line-height:1.6}button{font:inherit;padding:10px 18px;border-radius:8px;border:0;background:#164bd4;color:white}
+  small{color:#667085;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="notice" id="load-status">
+  <h1>아버지 케어로그</h1>
+  <p id="load-message">간병 기록 화면을 여는 중입니다.</p>
+  <small>메모 단축어 진입 기능을 적용합니다. 기존 기록은 변경하지 않습니다.</small>
+</div>
+<script>
+/*
+ * V44.18-compatible single-file launcher: loads an immutable, verified
+ * original GitHub revision, patches it in memory and renders it under the
+ * existing GitHub Pages origin. Does not transmit notes to GitHub raw.
+ * Keep pinned source immutable to avoid a recursive loader.
+ */
+(async function bootCarelog(){
+  "use strict";
+  const pinnedSource = "https://raw.githubusercontent.com/rjw65tk6yw-lgtm/Father-carelog/757d2831ebdf037e91f5be402807adc5312192df/index.html";
+  const originalJoin = `function joinFamily(){
+  currentAuthor=val("authorName")||"가족"; currentCode=val("familyCode")||"3434";
+  if(unsub)unsub();
+  unsub=onSnapshot(collection(db,recordsPath()),snap=>{allRows=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.dt||"").localeCompare(b.dt||""));scheduleRender();});
+  $("roomStatus").textContent=\`입장: \${currentCode} / \${currentAuthor}\`;
+  show("input");
+}`;
+  const betterJoin = `function joinFamily(){
+  const requestedAuthor=val("authorName")||"가족";
+  const requestedCode=val("familyCode")||"3434";
+  // Same room: keep the existing Firestore listener. Do not read it again.
+  if(unsub && currentCode===requestedCode){
+    currentAuthor=requestedAuthor;
+    $("roomStatus").textContent=\`입장: \${currentCode} / \${currentAuthor}\`;
+    show("input");
+    return;
   }
-  html=html.replace(/<title>[^<]+<\/title>/,'<title>아버지 케어로그 V44.25 · 오늘 요약 및 메모 동기화 복구</title>');
-  document.open();document.write(html);document.close();
-}catch(e){
-  status.textContent='웹앱을 불러오지 못했습니다: '+(e?.message||e)+'. 인터넷 연결 확인 후 다시 시도해 주세요.';
-  document.getElementById('retry').hidden=false;
-}
-})();</script></body></html>
+  currentAuthor=requestedAuthor;
+  currentCode=requestedCode;
+  if(unsub){unsub();unsub=null;}
+  unsub=onSnapshot(collection(db,recordsPath()),snap=>{allRows=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.dt||"").localeCompare(b.dt||""));scheduleRender();});
+  $("roomStatus").textContent=\`입장: \${currentCode} / \${currentAuthor}\`;
+  show("input");
+}`;
+  const originalTail = 'captureAppleNoteSyncLink();\ncaptureSelectedNoteLink();\n<' + '/script>';
+  const betterTail = 'captureAppleNoteSyncLink();\ncaptureSelectedNoteLink();\n' +
+    '// iOS Shortcuts may reopen a previously used Safari tab without a page reload.\n' +
+    'window.addEventListener("hashchange",captureSelectedNoteLink);\n' +
+    'window.addEventListener("pageshow",captureSelectedNoteLink);\n' +
+    '<' + '/script>'; 
+  function replaceOnce(text,oldText,newText,label){
+    if(text.indexOf(oldText)<0 || text.indexOf(oldText, text.indexOf(oldText)+oldText.length)>=0){
+      throw new Error(label + ' 수정 위치가 맞지 않습니다. 자동으로 다른 버전을 덮어쓰지 않습니다.');
+    }
+    return text.replace(oldText,newText);
+  }
+  try{
+    const response=await fetch(pinnedSource,{cache:'force-cache',mode:'cors'});
+    if(!response.ok)throw new Error('원본을 열 수 없습니다 (HTTP '+response.status+')');
+    let html=await response.text();
+    if(html.length<110000||!html.includes('function captureSelectedNoteLink()')||!html.includes('const NOTE_PICKER_URL')){
+      throw new Error('V44.18 원본을 확인하지 못했습니다.');
+    }
+    html=replaceOnce(html,originalJoin,betterJoin,'중복 입장');
+    html=replaceOnce(html,originalTail,betterTail,'단축어 메모 화면 이동');
+    html=html.replace('<title>아버지 케어로그 V44 · 혈당 기록판</title>','<title>아버지 케어로그 V44.19 · 메모 단축어 보완</title>');
+    document.open();document.write(html);document.close();
+  }catch(err){
+    const text=document.getElementById('load-message');
+    if(text)text.textContent='웹앱을 열지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요. ('+(err?.message||String(err))+')';
+    const btn=document.createElement('button');btn.textContent='다시 시도';btn.onclick=()=>location.reload();
+    document.getElementById('load-status')?.appendChild(btn);
+  }
+})();
+</script>
+</body>
+</html>
