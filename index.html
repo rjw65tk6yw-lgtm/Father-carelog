@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>아버지 케어로그 V44.26 · 메모 동기화·기록 교정</title>
+<meta name="theme-color" content="#000000">
+<title>아버지 케어로그 V44.27 · 대소변 수식 교정</title>
 <style>
 :root{--bg:#f7f7f8;--card:#fff;--line:#d9dde3;--text:#111827;--muted:#6b7280;--primary:#2563eb;--danger:#7f1d1d}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
@@ -63,7 +64,7 @@ button.primary{background:var(--primary);color:#fff;border-color:var(--primary)}
 
 :root{
   color-scheme: dark;
-  --bg:#0b1220;
+  --bg:#000;
   --panel:#111827;
   --panel2:#0f172a;
   --line:#334155;
@@ -361,10 +362,19 @@ h1,h2,h3{color:#f8fafc!important}
 .solMediaActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:7px;align-items:center}
 .solMediaActions a,.solMediaActions button{font-size:13px!important;padding:7px 9px!important;min-height:auto!important}
 
+#outputRepairCard.card{background:#000!important;scroll-margin-top:100px}
+.output-item{background:#101010;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px;margin-top:8px;overflow-wrap:anywhere}
+.output-item .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.output-item input{background:#050505!important;min-width:0}
+.output-formula{margin-top:5px;font-variant-numeric:tabular-nums}
+.output-item p{margin:6px 0}
+.output-item .output-message,.output-status{color:#e5e7eb!important}
+.output-message:empty,.output-status:empty{display:none}
+#output-apply[hidden]{display:none!important}
 </style>
 </head>
 <body>
-<header><h1>아버지 케어로그 V44.26 · 메모 동기화·기록 교정</h1><div id="roomStatus" class="small">입장 전</div><div id="cloudStatus" class="small" role="status" aria-live="polite">Firebase: 입장 또는 메모 동기화 후 연결 확인</div></header>
+<header><h1>아버지 케어로그 V44.27 · 대소변 수식 교정</h1><div id="roomStatus" class="small">입장 전</div><div id="cloudStatus" class="small" role="status" aria-live="polite">Firebase: 입장 또는 메모 동기화 후 연결 확인</div></header>
 <main>
 <div class="tabs">
 <button onclick="show('join')">입장</button>
@@ -467,7 +477,15 @@ h1,h2,h3{color:#f8fafc!important}
 </section>
 
 <section id="screen-records" style="display:none">
-<div class="card" id="outputRepairCard"></div>
+<div class="card" id="outputRepairCard">
+<h2>대소변 수식 교정</h2>
+<div class="row">
+  <button id="output-scan" type="button">교정 후보 찾기</button>
+  <button id="output-apply" type="button" hidden>일치한 수식값 한 번에 저장</button>
+</div>
+<p class="small output-status" id="output-status" role="status"></p>
+<div id="output-items"></div>
+</div>
 <div class="card">
 <h2>오늘 기록·요약</h2>
 <div id="todaySummary"></div>
@@ -493,7 +511,7 @@ h1,h2,h3{color:#f8fafc!important}
 
 <h3>일반 백업</h3>
 <div class="row">
-<a href="#outputRepairCard" onclick="show('records')">기존 기록 검사·교정</a>
+<a href="#outputRepairCard" onclick="show('records')">대소변 수식 교정</a>
 <button onclick="downloadEditableCsv()">수정용 CSV 내보내기</button>
 <button onclick="downloadDailySummaryCsv()">날짜별 요약 CSV 내보내기</button>
 <button onclick="downloadTodaySummaryCsv()">오늘 기록·요약 CSV 저장</button>
@@ -990,24 +1008,63 @@ function explicitMealAmount(s){
   return {feed,water};
 }
 
-function outputAmountFromEquation(s,kind){
-  const label=kind==="urine"?/소변/g:/대변|(?:^|[^가-힣])변(?=\s|[:：=]|\d)/g;
-  for(const m of String(s).matchAll(label)){
-    const fragment=measurementClause(s.slice(m.index+m[0].length)).trim();
+const OUTPUT_LABELS={urine:"소변",stool:"대변"};
+const OUTPUT_OPERATION=/(?:\d|\)|\?)\s*(?:g|그램|ml|cc)?\s*[+\-−–]/i;
+
+function outputFragments(text,field){
+  const label=field==="urine"?/소변/g:/대변|(?:^|[^가-힣])변(?=\s|[:：=]|\d)/g;
+  return [...String(text||"").matchAll(label)].map(hit=>{
+    const after=text.slice(hit.index+hit[0].length);
+    const next=after.search(/소변|대변/);
+    return measurementClause(next<0?after:after.slice(0,next)).trim()
+      .replace(/^(?:총량|량|양|이|가|은|는)\s*/,"").replace(/^\d+\s*회\s*[,，]?\s*/,"");
+  });
+}
+function outputEquation(phrase){
+  const formula=phrase?.formula;
+  if(!formula||!OUTPUT_OPERATION.test(formula)||/[*\/×÷]/.test(formula))return null;
+  const [lhs,rhs,extra]=formula.split("=");
+  const left=calculateMeasurement(lhs.trim());
+  const right=rhs===undefined||extra!==undefined?null:calculateMeasurement(rhs.trim());
+  const equal=rhs!==undefined&&extra===undefined&&left!==null&&left>=0&&left===right;
+  const issue=equal?"":rhs===undefined?"등호 없음":
+    left===null||right===null||extra!==undefined||left<0||right<0?"수식 확인 필요":"양변 불일치";
+  return {formula,left,right,value:equal?right:null,issue};
+}
+function outputAmountFromEquation(s,field){
+  for(const fragment of outputFragments(s,field)){
     if(!fragment||/^(?:없음|없다|미측정|미기록|확인\s*불가)/.test(fragment))continue;
-    const measurement=fragment.replace(/^(?:이|가|은|는)\s*/,"").replace(/^\d+\s*회\s*[,，]?\s*/,"");
-    const phrase=measurementPhrase(measurement);
-    if(phrase?.kind==="plain"||(phrase?.kind==="verified"&&phrase.singleResult)){
-      if(phrase.value>=0)return phrase.value;
-      continue;
-    }
-    // Keep plain notes with a count before a measured amount, e.g. '1회 230g'.
-    if(!/[=+×÷−–?]/.test(fragment)&&!/\d\s*[-*/]\s*\d/.test(fragment)&&!phrase){
-      const measure=fragment.match(new RegExp("("+MEASUREMENT_NUMBER+")\\s*(?:g|그램|ml|cc)(?![a-zA-Z\\d])","i"));
-      if(measure)return measurementNumber(measure[1]);
+    const phrase=measurementPhrase(fragment);
+    const equation=outputEquation(phrase);
+    if(equation)return equation.value;
+    if(phrase?.kind==="plain"&&phrase.value>=0)return phrase.value;
+    if(!phrase&&!/[=+×÷−–?]/.test(fragment)&&!/\d\s*[-*/]\s*\d/.test(fragment)){
+      const measured=fragment.match(new RegExp("("+MEASUREMENT_NUMBER+")\\s*(?:g|그램|ml|cc)(?![a-zA-Z\\d])","i"));
+      if(measured)return measurementNumber(measured[1]);
     }
   }
   return null;
+}
+
+function outputReviewMark(memo,value){
+  return noteSyncHash(JSON.stringify([String(memo||""),value]));
+}
+function outputWasReviewed(row,field){
+  return !!row.outputReviewed?.[field]&&row.outputReviewed[field]===outputReviewMark(row.memo,row[field]);
+}
+function outputReviewItems(row){
+  const items=[];
+  for(const field of Object.keys(OUTPUT_LABELS)){
+    if(outputWasReviewed(row,field))continue;
+    const formulas=outputFragments(row.memo,field).map(text=>outputEquation(measurementPhrase(text))).filter(Boolean);
+    if(!formulas.length)continue;
+    const unique=[...new Map(formulas.map(eq=>[eq.formula,eq])).values()];
+    const reading=unique.length===1?unique[0]:
+      {formula:unique.map(eq=>eq.formula).join(" / "),left:null,right:null,value:null,issue:"수식이 여러 개"};
+    if(reading.value!==null&&hasValue(row[field])&&Number(row[field])===reading.value)continue;
+    items.push({row,field,...reading});
+  }
+  return items;
 }
 
 function suctionInfo(s){
@@ -1071,7 +1128,7 @@ function outputEquationSelfTest(){
     ["ㅇ08:30 대변량=200g",null,200],
     ["ㅇ08:30 소변 200g 혈압=120/80",200,null],
     ["ㅇ08:30 소변 없음, 대변 50g",null,50],
-    ["ㅇ08:30 소변 500=300+200g",null,null],
+    ["ㅇ08:30 소변 500=300+200g",500,null],
     ["ㅇ08:30 소변 350g-100g=250g / 대변 200g-50g=150g",250,150]
   ];
   const results=cases.map(([text,urine,stool])=>{const r=parseLine(text,"2026-10-28");return {text,expected:[urine,stool],actual:[r.urine,r.stool],ok:r.urine===urine&&r.stool===stool};});
@@ -1085,7 +1142,7 @@ function outputHistoricalRepairSelfTest(){
     [{memo:"ㅇ10:20 대변 350-120=230g",stool:230},null],
     [{memo:"ㅇ10:20 소변 670-200=470g, 대변 230-100=130g",urine:670,stool:230},[470,130]]
   ];
-  return samples.map(([r,expected])=>{const found=reviewAssess({dt:"2026-10-28T10:20",...r}).automatic;const p=Object.fromEntries(Object.entries(found).map(([k,v])=>[k,v.to]));const actual=Array.isArray(expected)?[p.urine,p.stool]:(p.stool??p.urine??null);return {expected,actual,ok:JSON.stringify(actual)===JSON.stringify(expected)};});
+  return samples.map(([r,expected])=>{const p=Object.fromEntries(outputReviewItems(r).filter(item=>item.value!==null).map(item=>[item.field,item.value]));const actual=Array.isArray(expected)?[p.urine,p.stool]:(p.stool??p.urine??null);return {expected,actual,ok:JSON.stringify(actual)===JSON.stringify(expected)};});
 }
 /** Read an explicitly recorded cannula/oxygen flow; never infer from SpO2. */
 function oxygenFromText(text) {
@@ -1651,7 +1708,7 @@ function watchFamilyRecords(code,author){
     return;
   }
   if(unsub){unsub();unsub=null;}
-  resetHistoricalReview();
+  resetOutputReview();
   currentCode=nextCode;currentAuthor=nextAuthor;allRows=[];careSummarySnapshotReady=false;
   $("roomStatus").textContent=`입장: ${currentCode} / ${currentAuthor} · 서버 기록 확인 중`;
   cloudListenerFailed=false;
@@ -2946,7 +3003,8 @@ async function importPendingAppleNote(raw=noteSyncPendingText,previewRows=null){
         if(old.noteSourceKey && old.noteSourceKey!==noteKey){
           protectedCount++;processed++;continue;
         }
-        if(old.equationCorrection||old.equationRepair){
+        if(old.equationCorrection||old.equationRepair||
+          (old.memo===r.memo&&Object.keys(OUTPUT_LABELS).some(field=>outputWasReviewed(old,field)))){
           protectedCount++;processed++;continue;
         }
         if(noteSyncRecordSignature(old)===signature){
@@ -2967,7 +3025,7 @@ async function importPendingAppleNote(raw=noteSyncPendingText,previewRows=null){
       await runTransaction(db,async tx=>{
         const fresh=await tx.get(target);
         const current=fresh.exists()?fresh.data():null;
-        const unchanged=prior&&current&&reviewTimestamp(prior.updatedAt)===reviewTimestamp(current.updatedAt)
+        const unchanged=prior&&current&&recordTimestamp(prior.updatedAt)===recordTimestamp(current.updatedAt)
           && noteSyncRecordSignature(prior)===noteSyncRecordSignature(current)
           && !current.equationCorrection&&!current.equationRepair
           && current.source===NOTE_SYNC_SOURCE&&current.noteSourceKey===noteKey;
@@ -3089,285 +3147,118 @@ function captureAppleNoteSyncLink(){
   }catch(e){noteSyncPendingText="";noteSyncPendingConfig=null;show("notesync");noteSyncStatus("메모를 읽을 수 없습니다: "+(e?.message||e));}
 }
 
-// Manual-review-first correction workspace. Read-only scanning; writes require explicit confirmation.
-const REVIEW_NUMERIC = Object.freeze({
-  feed:["식사(mL)",0,2000], water:["물(mL)",0,3000], urine:["소변(g/mL)",0,5000], stool:["대변(g/mL)",0,5000],
-  weight:["체중(kg)",20,200], residual:["위잔류(mL)",0,2000], glucose:["혈당(mg/dL)",20,900],
-  oxygen:["산소(L/min)",0,20], spo2:["산소포화도(%)",0,100], hr:["심박수",20,250],
-  temp:["체온(℃)",30,44], sbp:["수축기혈압",40,280], dbp:["이완기혈압",20,200], hob:["HOB(°)",0,90]
-});
-const REVIEW_LABELS = [
-  ["feed",/(?:아침식사|점심식사|저녁식사|식사|경관식|피딩|뉴케어)(?:량|총량)?/gi],
-  ["water",/(?:물(?!리|수|론|어)|수분)(?:량|총량)?/g],
-  ["urine",/소변(?:총량|량)?/g], ["stool",/대변(?:총량|량)?|(?:^|[^가-힣])변(?=\s|[:：=]|\d)/g],
-  ["weight",/(?:체중|몸무게|weight|\bWT\b)(?:량)?/gi],
-  ["residual",/(?:잔류|위잔류|리거즈|residual)(?:량)?/gi],
-  ["glucose",/(?:혈당(?:치)?|glucose|BST)/gi],
-  ["oxygen",/(?:산소\s*(?:유량|공급량|케뉼라|캐뉼라|카뉼라)|O₂\s*유량|O2\s*유량)/gi],
-  ["spo2",/(?:SpO₂|SpO2|산소포화도)/gi],
-  ["hr",/(?:심박수|맥박|\bHR\b)/gi],
-  ["temp",/(?:체온)/g], ["sbp",/(?:수축기혈압|\bSBP\b)/gi],
-  ["dbp",/(?:이완기혈압|\bDBP\b)/gi], ["hob",/\bHOB\b/gi]
-];
-const REVIEW_FIELD_KEYS=Object.keys(REVIEW_NUMERIC);
-const REVIEW_TEXT_FIELDS=["position","positionDetail","breath"];
-let reviewCandidates=[],reviewRoom="",reviewPage=0,reviewBusy=false;
-const reviewBox=()=>$("review-report");
-const reviewHtml=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
-const reviewNum=v=>hasValue(v)&&String(v).trim()?Number(v):null;
-function reviewEquals(a,b){
-  if(a===b)return true;
-  const x=reviewNum(a),y=reviewNum(b);
-  return x===y||(Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x-y)<0.000001);
-}
-function reviewAssess(row){
-  const memo=String(row.memo||""),issues=[],automatic={},recognized=[];
-  const add=(kind,detail,field)=>{const key=kind+":"+field+":"+detail;if(!issues.some(x=>x.key===key))issues.push({kind,detail,field,key});};
-  const info=getLogTimeInfo(row);
-  if(!info.dateKey||!info.time)add("날짜 오류","날짜/시간을 확인해야 합니다","dt");
-  else if(info.dateKey>localDate())add("미래 날짜",row.dt+" (오늘 "+localDate()+")","dt");
-  for(const [field,meta] of Object.entries(REVIEW_NUMERIC)){
-    const raw=row[field];
-    if(raw===null||raw===undefined||raw==="")continue;
-    const n=reviewNum(raw);
-    if(!Number.isFinite(n))add("숫자 형식 오류",meta[0]+"에 숫자가 아닌 값이 저장됨",field);
-    else if(n<meta[1]||n>meta[2])add("범위 검토",meta[0]+" "+n+" (검토 기준 "+meta[1]+"~"+meta[2]+")",field);
-  }
-  if(Number.isFinite(Number(row.sbp))&&Number.isFinite(Number(row.dbp))&&row.sbp!=null&&row.dbp!=null&&Number(row.sbp)<Number(row.dbp)){
-    add("수치 관계 검토","수축기 혈압이 이완기보다 낮음","sbp");
-  }
-  for(const [field,regex] of REVIEW_LABELS){
-    const found=[];
-    for(const hit of memo.matchAll(regex)){
-      const start=hit.index+hit[0].length;
-      const rest=measurementClause(memo.slice(start));
-      const phrase=measurementPhrase(rest);
-      if(!phrase)continue;
-      const beforeLabel=memo.slice(Math.max(0,hit.index-75),hit.index).split(/[\n,，。.;；]/).pop().trim();
-      const afterValue=rest.slice(rest.indexOf(phrase.formula)+phrase.formula.length).trim();
-      if((field==="feed"||field==="water")&&(DIET_PLANNED_BEFORE.test(beforeLabel)||DIET_PLANNED_AFTER.test(afterValue)))continue;
-      found.push(phrase);
-      if(phrase.formula.includes("="))recognized.push([start,start+rest.length]);
-      const label=REVIEW_NUMERIC[field][0],before=reviewNum(row[field]);
-      if(phrase.kind==="mismatch"){
-        add("등식 불일치",label+" · "+phrase.formula+" (좌변 "+phrase.left+", 우변 "+phrase.right+")",field);
-      }else if(phrase.kind==="ambiguous"){
-        add("수식 모호",label+" · "+phrase.formula+" ("+phrase.reason+")",field);
-      }else if(phrase.kind==="no-equal"){
-        add("등호 없음",label+" · "+phrase.formula+" (계산값 "+phrase.value+")",field);
-      }else if(phrase.kind==="verified"){
-        const wanted=phrase.value;
-        if(before===null){add("저장값 누락",label+" · "+phrase.formula+" (검증값 "+wanted+")",field);}
-        else if(!reviewEquals(before,wanted)){
-          add("저장값 불일치",label+" "+before+" → "+wanted+" ("+phrase.formula+")",field);
-          if(wanted>=REVIEW_NUMERIC[field][1]&&wanted<=REVIEW_NUMERIC[field][2])automatic[field]={from:before,to:wanted,formula:phrase.formula};
-        }
-      }else if(phrase.kind==="plain"&&before!==null&&!reviewEquals(before,phrase.value)){
-        add("메모·저장값 다름",label+" (메모 "+phrase.value+", 저장 "+before+")",field);
-      }else if(phrase.kind==="plain"&&before===null){
-        add("저장값 누락",label+" · "+phrase.formula+" (메모에는 숫자 있음)",field);
-      }
-    }
-    if(found.length>1){
-      add("복수 수치",REVIEW_NUMERIC[field][0]+" 항목이 메모에 "+found.length+"번 나타남",field);
-      delete automatic[field];
-    }
-    if(found.some(x=>x.kind!=="verified")){delete automatic[field];}
-  }
-  // Unrecognized arithmetic anywhere in a note must remain visible for manual review.
-  const arithmetic=/(?:\d\s*(?:kg|[mg]l|g|그램)?|\))\s*[-+*/×÷−–]\s*[^=\n;,，]{0,70}=/gi;
-  if([...memo.matchAll(arithmetic)].some(hit=>!recognized.some(([start,end])=>hit.index>=start&&hit.index<end))){
-    add("미분류 수식","메모에 수식이 있으나 연결할 수치 필드가 없음",null);
-  }
-  // Mixed or unexplained anomalies always require manual review, even if one equation matches.
-  if(issues.some(x=>x.kind!=="저장값 불일치"))for(const k of Object.keys(automatic))delete automatic[k];
-  const priorCorrections=Array.isArray(row.equationCorrectionHistory)?row.equationCorrectionHistory:[row.equationCorrection];
-  for(const correction of priorCorrections){
-    if(correction?.mode!=="manual-review")continue;
-    for(const k of Object.keys(correction.changes||{}))delete automatic[k];
-  }
-  return {issues,automatic};
-}
-function resetHistoricalReview(){
-  reviewRoom="";
-  reviewCandidates=[];
-  reviewPage=0;
-  if(!$("review-report"))return;
-  $("review-backup-check").checked=false;
-  $("review-backup-check").disabled=true;
-  $("review-report").textContent="검사 전입니다.";
-  $("review-items").innerHTML="";
-  $("review-more").style.display="none";
-}
-function reviewScan(){
-  if(reviewBusy){alert("교정 저장이 끝나면 다시 검사하세요.");return;}
-  if(!currentCode){alert("먼저 가족 코드로 입장하세요.");return;}
-  if(!careSummarySnapshotReady||cloudListenerFailed){alert("서버 기록을 불러온 뒤 검사하세요.");return;}
-  reviewRoom=currentCode;
-  reviewCandidates=allRows.filter(x=>x.id).map(row=>({id:row.id,row:{...row},...reviewAssess(row),done:false}));
-  // Exact duplicates are candidates on both sides; never delete automatically.
-  const groups=new Map();
-  for(const x of reviewCandidates){
-    const key=[x.row.dt,x.row.type,x.row.memo].join("\u0001");
-    if(!groups.has(key))groups.set(key,[]);
-    groups.get(key).push(x);
-  }
-  for(const a of groups.values())if(a.length>1){for(const x of a){x.issues.push({kind:"중복 의심",detail:"날짜·종류·메모가 같은 기록 "+a.length+"개",field:null,key:"duplicate"});x.automatic={};}}
-  reviewCandidates.sort((a,b)=>String(b.row.dt||"").localeCompare(String(a.row.dt||"")));
-  reviewPage=0;
-  const check=document.getElementById("review-backup-check");check.checked=false;check.disabled=true;
-  reviewRender();
-}
-function reviewFiltered(){
-  const showAll=document.getElementById("review-show-all")?.checked;
-  const search=(document.getElementById("review-search")?.value||"").trim().toLowerCase();
-  return reviewCandidates.filter(x=>{
-    if(!showAll&&!x.issues.length)return false;
-    if(search && ![x.row.dt,x.row.type,x.row.memo,x.id,x.issues.map(i=>i.detail).join(" ")].join(" ").toLowerCase().includes(search))return false;
-    return true;
-  });
-}
-function reviewRender(){
-  const suspects=reviewCandidates.filter(x=>x.issues.length);
-  const verified=reviewCandidates.filter(x=>Object.keys(x.automatic).length).length;
-  const mismatched=reviewCandidates.filter(x=>x.issues.some(t=>t.kind==="등식 불일치"||t.kind==="수식 모호"||t.kind==="등호 없음")).length;
-  const rows=reviewFiltered(),display=rows.slice(0,(reviewPage+1)*35);
-  reviewBox().textContent="전체 "+reviewCandidates.length+"개 기록 · 교정/검토 후보 "+suspects.length+"개 · 불일치/모호한 식 "+mismatched+"개 · 일치 수식 자동교정 가능 "+verified+"개 · 현재 표시 "+display.length+"개";
-  document.getElementById("review-items").innerHTML=display.map(reviewCard).join("")||'<p class="small">이 조건에 해당하는 기록이 없습니다.</p>';
-  document.getElementById("review-more").style.display=rows.length>display.length?"inline-block":"none";
-}
-function reviewCard(item){
-  const r=item.row;
-  const fieldControls=REVIEW_FIELD_KEYS.map(k=>{
-    const v=r[k]===null||r[k]===undefined?"":String(r[k]);
-    const sug=item.automatic[k];
-    return '<label style="display:block;font-size:12px">'+reviewHtml(REVIEW_NUMERIC[k][0])+
-      '<input data-review-key="'+k+'" name="'+k+'" type="text" inputmode="decimal" style="width:100%;min-width:0" value="'+reviewHtml(v)+'" placeholder="미기록">'+
-      (sug?'<button type="button" data-review-fill="'+k+'" data-review-value="'+reviewHtml(sug.to)+'" style="padding:4px;font-size:11px">검증값 '+reviewHtml(sug.to)+' 입력</button>':'')+'</label>';
-  }).join("");
-  const issues=item.issues.map(x=>'<li>'+reviewHtml(x.kind+(x.field?' ['+x.field+']':'')+': '+x.detail)+'</li>').join("");
-  return '<details class="review-entry" data-review-id="'+reviewHtml(item.id)+'" style="padding:10px;margin:9px 0;border:1px solid #cbd5e1;border-radius:10px;background:#fff">'+
-    '<summary style="cursor:pointer;overflow-wrap:anywhere"><b>'+reviewHtml(r.dt||"날짜 없음")+' ['+reviewHtml(r.type||"종류 없음")+']</b> · '+reviewHtml(item.issues.length?item.issues.map(i=>i.kind).join(' / '):'전체 기록 수동 검토')+(item.done?' · 수정 완료':'')+'</summary>'+
-    '<p class="small" style="white-space:pre-wrap;overflow-wrap:anywhere">'+reviewHtml(r.memo||'(메모 없음)')+'</p>'+
-    '<ul style="padding-left:20px">'+(issues||'<li>자동 탐지된 이상 없음 — 직접 확인 가능</li>')+'</ul>'+
-    '<form class="review-form"><div class="grid">'+
-    '<label>날짜·시간<input name="dt" type="text" value="'+reviewHtml(r.dt||"")+'" placeholder="YYYY-MM-DDTHH:mm"></label>'+
-    '<label>기록 종류<select name="type">'+[...new Set([...Object.keys(LOG_TYPES),String(r.type||"")])].map(t=>'<option value="'+reviewHtml(t)+'"'+(t===r.type?' selected':'')+'>'+reviewHtml(t)+'</option>').join("")+'</select></label></div>'+
-    '<label>메모 (원문)<textarea name="memo" rows="3" style="width:100%">'+reviewHtml(r.memo||"")+'</textarea></label>'+
-    '<div class="grid">'+REVIEW_TEXT_FIELDS.map(k=>'<label>'+reviewHtml({position:'체위',positionDetail:'체위 상세',breath:'호흡 상태'}[k])+'<input name="'+k+'" type="text" value="'+reviewHtml(r[k]||'')+'"></label>').join('')+'</div>'+
-    '<div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px">'+fieldControls+'</div>'+
-    '<div class="row"><button type="button" class="primary" data-review-save="1"'+(item.done?' disabled':'')+'>이 기록 수동 교정 저장</button></div></form></details>';
-}
-function reviewBackup(){
-  if(!currentCode||reviewRoom!==currentCode||!reviewCandidates.length){alert("먼저 전체 기록 검사 버튼을 누르세요.");return;}
-  if(!careSummarySnapshotReady||cloudListenerFailed){alert("서버 기록을 불러온 뒤 백업하세요.");return;}
-  const backup={createdAt:new Date().toISOString(),room:currentCode,records:allRows};
-  const blob=new Blob([JSON.stringify(backup,null,2)],{type:"application/json;charset=utf-8"});
-  const url=URL.createObjectURL(blob),a=document.createElement("a");
-  a.href=url;a.download="father-carelog-before-manual-corrections-"+localDate()+".json";a.click();
-  setTimeout(()=>URL.revokeObjectURL(url),3000);
-  $("review-backup-check").disabled=false;
-  reviewBox().textContent="백업 파일을 내려받았습니다. 파일이 저장됐는지 확인하고 확인란을 체크한 뒤 수정하세요.";
-}
-function reviewMayWrite(){
-  if(!currentCode||reviewRoom!==currentCode){alert("같은 가족 코드로 다시 검사하세요.");return false;}
-  if(!careSummarySnapshotReady||cloudListenerFailed){alert("서버 기록을 불러온 뒤 다시 시도하세요.");return false;}
-  if(!$("review-backup-check").checked){alert("먼저 백업 JSON을 내려받아 보관한 뒤, 백업 확인란을 체크하세요.");return false;}
-  if(reviewBusy){alert("기존 교정 작업이 완료된 후 다시 실행하세요.");return false;}
-  return true;
-}
-function reviewEditedFields(form,old){
-  const changes={};
-  for(const k of REVIEW_FIELD_KEYS){
-    const raw=String(form.elements.namedItem(k).value).trim();
-    const next=raw===""?null:measurementNumber(raw);
-    if(raw!==""&&(!new RegExp("^[-+]?"+MEASUREMENT_NUMBER+"$").test(raw)||!Number.isFinite(next)))throw Error(REVIEW_NUMERIC[k][0]+"은 숫자 또는 빈칸이어야 합니다.");
-    if(!reviewEquals(next,old[k]))changes[k]=next;
-  }
-  for(const k of ["memo","dt","type",...REVIEW_TEXT_FIELDS]){
-    const next=String(form.elements.namedItem(k).value);
-    if(next!==String(old[k]||""))changes[k]=next;
-  }
-  if(Object.hasOwn(changes,"dt")&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(changes.dt)||!getLogTimeInfo(changes.dt).dateKey))throw Error("날짜/시간은 YYYY-MM-DDTHH:mm 형식으로 입력하세요.");
-  return changes;
-}
-function reviewTimestamp(v){return v&&typeof v.seconds==="number"?v.seconds+":"+v.nanoseconds:JSON.stringify(v??null);}
-async function reviewWrite(item,patch,mode){
-  const ref=doc(db,recordsPath(),item.id), author=currentAuthor||"가족";
-  return runTransaction(db,async tx=>{
-    const fresh=await tx.get(ref);
-    if(!fresh.exists())throw Error("기록이 삭제되었습니다. 목록을 다시 검사하세요.");
-    const current=fresh.data(),prior=item.row;
-    if(reviewTimestamp(current.updatedAt)!==reviewTimestamp(prior.updatedAt)||String(current.memo||"")!==String(prior.memo||"")||String(current.dt||"")!==String(prior.dt||"")||current.type!==prior.type){
-      throw Error("다른 사용자가 기록을 수정했습니다. 목록을 다시 검사하세요.");
-    }
-    for(const k of Object.keys(patch))if(!reviewEquals(current[k],prior[k]))throw Error(k+" 값이 변경되었습니다. 다시 검사하세요.");
-    const diffs={};for(const [k,value] of Object.entries(patch))diffs[k]={before:prior[k]??null,after:value};
-    const audit={at:new Date().toISOString(),mode,by:author,changes:diffs};
-    const history=Array.isArray(current.equationCorrectionHistory)?current.equationCorrectionHistory.slice():[];
-    if(current.equationCorrection&&!history.length)history.push(current.equationCorrection);
-    history.push(audit);
-    const flags=Object.hasOwn(patch,"memo")||Object.hasOwn(patch,"breath")?{warning:warning({...current,...patch})}:{};
-    tx.update(ref,{...patch,...flags,equationCorrection:audit,equationCorrectionHistory:history,updatedAt:serverTimestamp()});
-    return true;
-  });
-}
-async function reviewSaveOne(button){
-  if(!reviewMayWrite())return;
-  const details=button.closest("[data-review-id]");
-  const item=reviewCandidates.find(x=>x.id===details?.getAttribute("data-review-id"));
-  if(!item||item.done){alert("해당 기록을 다시 검사해 주세요.");return;}
-  let changes;
-  try{changes=reviewEditedFields(button.closest("form"),item.row)}catch(e){alert(e.message);return;}
-  if(!Object.keys(changes).length){alert("변경된 값이 없습니다. 수정할 항목을 입력하세요.");return;}
-  const invalid=Object.entries(changes).filter(([key,v])=>REVIEW_NUMERIC[key]&&v!==null&&(v<REVIEW_NUMERIC[key][1]||v>REVIEW_NUMERIC[key][2]));
-  const summary=Object.entries(changes).map(([k,v])=>k+": "+String(item.row[k]??"미기록")+" → "+String(v??"미기록")).join("\n");
-  const caution=invalid.length?"\n검토 기준 밖 숫자도 포함되어 있습니다. 원자료와 대조하세요.\n":"";
-  if(!confirm("다음 기록 한 건만 수정합니다.\n"+summary+caution+"\n저장할까요?"))return;
-  reviewBusy=true;button.disabled=true;
-  try{await reviewWrite(item,changes,"manual-review");item.done=true;reviewBox().textContent="수동 교정 저장 완료: "+item.row.dt+" · "+item.id+". 최신 데이터가 반영된 후 [전체 기록 검사]로 재검사할 수 있습니다.";button.textContent="저장 완료";}
-  catch(e){alert("수정하지 못했습니다: "+String(e?.message||e));button.disabled=false;}
-  finally{reviewBusy=false;}
-}
-async function reviewApplyVerified(){
-  if(!reviewMayWrite())return;
-  const proposed=reviewCandidates.filter(x=>!x.done&&Object.keys(x.automatic).length);
-  if(!proposed.length){alert("자동 적용 가능한 검증된 교정 수치가 없습니다. 다른 의심 기록은 펼쳐서 직접 수정할 수 있습니다.");return;}
-  if(!confirm("양변이 일치하고 기존 저장값과 다른 수식의 결과만 "+proposed.length+"개 기록에 반영합니다.\n불일치·모호한 수식은 여기에 포함되지 않고, 목록에서 직접 교정해야 합니다.\n실행할까요?"))return;
-  reviewBusy=true;const btn=document.getElementById("review-apply-verified");btn.disabled=true;
-  let saved=0,skipped=0;const errors=[];
-  try{
-    for(const item of proposed){
-      if(currentCode!==reviewRoom){errors.push("가족 코드 변경");break;}
-      const changes={};for(const [k,v] of Object.entries(item.automatic))changes[k]=v.to;
-      try{await reviewWrite(item,changes,"verified-equality");item.done=true;saved++;}
-      catch(e){skipped++;errors.push(item.row.dt+": "+String(e.message||e));}
-    }
-    reviewBox().textContent="검증된 수식 교정: 저장 "+saved+"건, 건너뜀 "+skipped+"건. 불일치·모호한 수식은 수동 검토 목록에 남아 있습니다. "+errors.slice(0,6).join(" / ");
-  }finally{reviewBusy=false;btn.disabled=false;}
-}
-(function setupReviewCorrections(){
-  const card=$("outputRepairCard");if(!card)return;
-  card.innerHTML='<h2>기존 기록 전체 검증 · 수동 교정</h2>'+
-    '<p class="small">등식 불일치, 모호한 계산, 등호 없는 연산, 메모·저장값 차이, 날짜·범위 이상, 중복 의심까지 <b>교정 후보에 표시</b>합니다. 애매한 값도 항목별로 직접 수정할 수 있습니다. 자동 적용은 양변이 일치하는 식만 가능합니다.</p>'+
-    '<div class="row"><button id="review-scan" type="button">전체 기록 검사 / 후보 새로고침</button><button id="review-backup" type="button">수정 전 전체 JSON 백업</button><button type="button" onclick="downloadEditableCsv()">CSV 백업</button></div>'+
-    '<label style="display:block"><input id="review-backup-check" type="checkbox" disabled> 백업 파일 보관 확인 (교정 저장 전에 필요)</label>'+
-    '<div class="row"><button class="primary" id="review-apply-verified" type="button">검증된 등식만 일괄 교정</button></div>'+
-    '<div class="row" style="align-items:center;flex-wrap:wrap"><label><input id="review-show-all" type="checkbox"> 모든 기록 표시(이상 감지 없어도 수정 가능)</label><input type="search" id="review-search" placeholder="날짜·메모·종류·이상 사유 검색" style="min-width:190px;flex:1"></div>'+
-    '<p id="review-report" role="status" class="small" style="white-space:pre-wrap">검사 전입니다.</p><div id="review-items"></div><button id="review-more" style="display:none" type="button">35개 더 보기</button>';
-  document.getElementById("review-scan").addEventListener("click",reviewScan);
-  document.getElementById("review-backup").addEventListener("click",reviewBackup);
-  document.getElementById("review-apply-verified").addEventListener("click",reviewApplyVerified);
-  document.getElementById("review-show-all").addEventListener("change",()=>{reviewPage=0;reviewRender()});
-  document.getElementById("review-search").addEventListener("input",()=>{reviewPage=0;reviewRender()});
-  document.getElementById("review-more").addEventListener("click",()=>{reviewPage++;reviewRender()});
-  document.getElementById("review-items").addEventListener("click",e=>{
-    const fill=e.target.closest("[data-review-fill]");
-    if(fill){const field=fill.getAttribute("data-review-fill");const input=fill.closest("form")?.elements.namedItem(field);if(input)input.value=fill.getAttribute("data-review-value");return;}
-    const save=e.target.closest("[data-review-save]");if(save)reviewSaveOne(save);
-  });
-})();
+function recordTimestamp(v){return v&&typeof v.seconds==="number"?v.seconds+":"+v.nanoseconds:JSON.stringify(v??null);}
+let outputCandidates=[],outputSaving=false;
+const outputStatus=message=>{$("output-status").textContent=message;};
 
+function resetOutputReview(){
+  outputCandidates=[];
+  $("output-items").innerHTML="";
+  $("output-apply").hidden=true;
+  outputStatus("");
+}
+function scanOutputReview(){
+  if(outputSaving)return;
+  if(!currentCode){outputStatus("가족 코드로 먼저 입장하세요.");return;}
+  if(!careSummarySnapshotReady||cloudListenerFailed){outputStatus("서버에서 기록을 불러온 뒤 다시 눌러 주세요.");return;}
+  outputCandidates=allRows.slice().reverse().filter(row=>row.id).flatMap(outputReviewItems);
+  $("output-items").innerHTML=outputCandidates.map(outputForm).join("");
+  $("output-apply").hidden=!outputCandidates.some(item=>item.value!==null);
+  outputStatus(outputCandidates.length?"교정 후보 "+outputCandidates.length+"개":"교정할 대소변 수식이 없습니다.");
+}
+function outputForm(item,index){
+  const {row,field,formula,left,right,value,issue}=item,label=OUTPUT_LABELS[field];
+  const shell=escapeHtml(String(row.dt||"날짜 미기록").replace("T"," "));
+  const current=escapeHtml(String(row[field]??"미기록"));
+  const sides=issue?" · 좌변 "+(left??"미확인")+" · 우변 "+(right??"미확인"):"";
+  return '<form id="output-item-'+index+'" data-output-index="'+index+'" class="output-item">'+
+    '<strong>'+label+' · '+shell+'</strong>'+
+    '<div class="output-formula">'+escapeHtml(formula)+'</div>'+
+    '<p class="small">저장값 '+current+(issue?" · "+issue+sides:"")+'</p>'+
+    '<div class="row"><input type="text" name="amount" inputmode="decimal" required placeholder="저장할 값" aria-label="'+label+' 저장할 값" value="'+(value??"")+'">'+
+    '<button type="submit" class="primary">저장</button></div>'+
+    '<p class="output-message small" role="status"></p></form>';
+}
+function outputSaveError(error){
+  const message=String(error?.message||"");
+  if(String(error?.code||"").endsWith("resource-exhausted")||/quota exceeded/i.test(message)){
+    return "Firebase 사용량 한도에 도달했어요. 입력한 값은 남아 있습니다. 한도가 풀리면 다시 저장해 주세요.";
+  }
+  return "저장하지 못했어요. "+cloudErrorText(error);
+}
+async function saveOutputCorrections(entries,report,summary=outputStatus){
+  if(outputSaving)return;
+  if(!currentCode||!careSummarySnapshotReady||cloudListenerFailed){report("서버에서 기록을 불러온 뒤 다시 저장해 주세요.");return;}
+  const path=recordsPath(),rows=new Map(allRows.map(row=>[row.id,row])),writes=new Map(),savedForms=[];
+  const stale=[];
+  for(const entry of entries){
+    const {item,index,value}=entry, current=rows.get(item.row.id),field=item.field;
+    if(!current||current.memo!==item.row.memo||current.dt!==item.row.dt||current[field]!==item.row[field]){
+      stale.push(index);
+      continue;
+    }
+    if(!writes.has(current.id))writes.set(current.id,{data:{updatedAt:serverTimestamp()},forms:[]});
+    const write=writes.get(current.id);
+    write.data[field]=value;
+    write.data["outputReviewed."+field]=outputReviewMark(current.memo,value);
+    write.forms.push(index);
+  }
+  if(!writes.size){report("다른 기기에서 기록이 바뀌었어요. 후보를 다시 찾은 뒤 저장해 주세요.");return;}
+  const items=outputCandidates;
+  outputSaving=true;
+  $("output-scan").disabled=true;
+  $("output-apply").disabled=true;
+  report("저장 중…");
+  let error=null;
+  try{
+    const changes=[...writes];
+    for(let start=0;start<changes.length;start+=50){
+      if(recordsPath()!==path)break;
+      const group=changes.slice(start,start+50);
+      // Use the live records already on screen. Send only field updates, once.
+      await runTransaction(db,async tx=>{
+        for(const [id,write] of group)tx.update(doc(db,path,id),write.data);
+      },{maxAttempts:1});
+      savedForms.push(...group.flatMap(([,write])=>write.forms));
+    }
+  }catch(e){error=e;}
+  finally{
+    outputSaving=false;
+    $("output-scan").disabled=false;
+    $("output-apply").disabled=false;
+  }
+  if(outputCandidates!==items)return;
+  if(error)report((savedForms.length?"저장 "+savedForms.length+"개. ":"")+outputSaveError(error));
+  else summary("저장 "+savedForms.length+"개 완료"+(stale.length?" · 변경된 "+stale.length+"개는 후보를 다시 찾아 주세요.":""));
+  for(const index of savedForms){
+    items[index].done=true;
+    $("output-item-"+index)?.remove();
+  }
+  $("output-apply").hidden=!items.some(item=>!item.done&&item.value!==null);
+}
+function saveOneOutput(event){
+  event.preventDefault();
+  const form=event.target,index=Number(form.dataset.outputIndex),item=outputCandidates[index];
+  if(!item||item.done||outputSaving)return;
+  const message=form.querySelector(".output-message");
+  const report=text=>{message.textContent=text;};
+  const text=form.elements.namedItem("amount").value.trim();
+  const value=measurementNumber(text);
+  if(!text||!MEASUREMENT_SINGLE.test(text)||!/^[\d.,]+$/.test(text)||!Number.isFinite(value)){
+    report("저장할 양을 숫자로 입력해 주세요.");
+    return;
+  }
+  return saveOutputCorrections([{item,index,value}],report);
+}
+function saveMatchingOutput(){
+  if(outputSaving)return;
+  const entries=outputCandidates.flatMap((item,index)=>!item.done&&item.value!==null?[{item,index,value:item.value}]:[]);
+  if(!entries.length||!confirm("양변이 일치한 수식값 "+entries.length+"개를 저장할까요?"))return;
+  return saveOutputCorrections(entries,outputStatus);
+}
+$("output-scan").addEventListener("click",scanOutputReview);
+$("output-apply").addEventListener("click",saveMatchingOutput);
+$("output-items").addEventListener("submit",saveOneOutput);
 
 Object.assign(window,{saveCurrentAppleNoteText,outputHistoricalRepairSelfTest,copyFixedNotePickerUrl,syncPickedAppleNoteFromClipboard,showNoteSyncManualInput,syncPastedAppleNote,saveNoteSyncSettings,copyNoteSyncPrefix,displayNoteSyncSettings,importPendingAppleNote,clearNoteSyncLink,goPasteInput,show,joinFamily,saveManual,clearInput,editRecord,cancelEdit,previewPaste,savePaste,deleteRecord,buildGptPrompt,copyGptPrompt,copyAndOpenChatGPT,shareGptPrompt,loadGptInFile,clearGptIn,previewGptIn,saveGptIn,gptInTextChanged,copyTodaySummary,downloadTodaySummaryCsv,saveTodaySummaryByDate,downloadEditableCsv,applyCsv,downloadDailySummaryCsv,saveAllDailySummaries,collapseSameTimeMeals,getEditingId,setEditingId,saltWaterSelfTest,careLogParserFixSelfTest,outputEquationSelfTest,isActualWaterLine,saltFormulaContext,groupRowsByDate,groupedPreviewText,savePastedDailySummaries,dateGroupSelfTest,dedupeRows,duplicateKeyOfRow,dedupeSelfTest,toggleFolder,openRecentRecordFolders,closeAllRecordFolders,openAllRecordFolders,recordFolderSelfTest,fileDateFixSelfTest,isLooseRecordLine,detectDateWarnings,dateCountTableHtml,safetyPreviewSelfTest,syncImportYearBox,importBaseYear,yearImportSelfTest,detectYearWarnings,linkTabYearSelfTest,uploadMediaFiles,mediaHtml,clearMediaInput,mediaUploadSelfTest,deleteMediaAttachment,mediaDeleteSelfTest,normalizeCareLogTextForParser,fileImportStrongSelfTest,getImportText,parseImportRows,saveImportRows,logicSimpleSelfTest,checkBulkDuplicates,removeBulkDuplicates,bulkDedupeSelfTest,findBulkDuplicates,renderBulkDuplicateReview,selectAllDuplicateCandidates,deleteSelectedBulkDuplicates,selectiveDedupeSelfTest,groupedBulkDuplicates,bulkDuplicateRuleText,structuredDedupeSignature,isLongMemoForLooseDedupe,appHealthCheck,solUpgradeSelfTest});
 function captureNoteLink(){
