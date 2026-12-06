@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f7f7f8">
-<title>아버지 케어로그 · 메모 단축어 진입 보완</title>
+<title>아버지 케어로그 · 항등식 수치 반영</title>
 <style>
   body{background:#f7f7f8;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;margin:0;padding:28px 18px}
   .notice{max-width:520px;margin:24px auto;padding:20px;background:white;border:1px solid #dde1e6;border-radius:16px}
@@ -16,18 +16,16 @@
 <div class="notice" id="load-status">
   <h1>아버지 케어로그</h1>
   <p id="load-message">간병 기록 화면을 여는 중입니다.</p>
-  <small>메모 단축어 진입 기능을 적용합니다. 기존 기록은 변경하지 않습니다.</small>
+  <small>등호 양변의 값이 일치할 때 계산 결과를 수치 칸에 반영합니다. 기존 기록은 변경하지 않습니다.</small>
 </div>
 <script>
-/*
- * V44.18-compatible single-file launcher: loads an immutable, verified
- * original GitHub revision, patches it in memory and renders it under the
- * existing GitHub Pages origin. Does not transmit notes to GitHub raw.
- * Keep pinned source immutable to avoid a recursive loader.
- */
 (async function bootCarelog(){
   "use strict";
   const pinnedSource = "https://raw.githubusercontent.com/rjw65tk6yw-lgtm/Father-carelog/757d2831ebdf037e91f5be402807adc5312192df/index.html";
+  const ORIG_FIRST = "function firstNum(re,s){const m=String(s).match(re);return m?Number(String(m[1]).replace(\",\",\".\")):null}";
+  const NEW_FIRST = "function evaluatedEquation(expr){\n  const p=String(expr||\"\").match(/^\\s*([\\d+\\-*/().,×÷−–\\s]*(?:(?:kg|mL|ml|cc|g)\\b[\\d+\\-*/().,×÷−–\\s]*)*)\\s*=\\s*([\\d+\\-*/().,×÷−–\\s]*(?:(?:kg|mL|ml|cc|g)\\b[\\d+\\-*/().,×÷−–\\s]*)*)/i);\n  if(!p)return null;\n  function calc(x){\n    const t=x.replace(/(?:kg|mL|ml|cc|g)\\b/gi,\"\").replace(/,/g,\".\").replace(/[×Xx]/g,\"*\").replace(/÷/g,\"/\").replace(/[−–]/g,\"-\").trim();\n    if(!t||!/^[\\d+\\-*/().\\s]+$/.test(t))return null;\n    try{const n=Function('\"use strict\";return ('+t+')')();return Number.isFinite(n)?n:null}catch(e){return null}\n  }\n  const l=calc(p[1]),r=calc(p[2]);\n  return l!==null&&r!==null&&Math.abs(l-r)<0.011?Math.round(r*1000)/1000:null;\n}\nfunction firstNum(re,s){\n  const str=String(s||\"\"),m=str.match(re);\n  if(!m)return null;\n  const pos=(m.index||0)+m[0].lastIndexOf(m[1]);\n  const equation=evaluatedEquation(str.slice(pos));\n  return equation!==null?equation:Number(String(m[1]).replace(\",\",\".\"));\n}";
+  const OLD_WEIGHT = "function weightFrom(s){\n  if(!/(체중|몸무게|weight|WT)/i.test(s))return null;\n  if(s.includes(\"=\")){const vals=s.split(\"=\").map(safeCalc).filter(v=>v!==null);if(vals.length)return vals.sort((a,b)=>a-b)[0]}\n  const v=safeCalc(s.replace(/.*?(체중|몸무게|weight|WT)/i,\"\")); if(v!==null)return v;\n  return firstNum(/(?:체중|몸무게|weight|WT)\\s*[:=]?\\s*(\\d{2,3}(?:[.,]\\d+)?)/i,s);\n}";
+  const NEW_WEIGHT = "function weightFrom(s){\n  if(!/(체중|몸무게|weight|WT)/i.test(s))return null;\n  const fragment=String(s).replace(/.*?(체중|몸무게|weight|WT)\\s*[:：]?\\s*/i,\"\");\n  const eq=evaluatedEquation(fragment);\n  if(eq!==null&&eq>=20&&eq<=200)return eq;\n  // For \"체중 50.35kg 72.2 - 21.85 = 50.35kg\", check the trailing equation.\n  if(fragment.includes(\"=\")){\n    const suffix=fragment.match(/([-+]?\\d+(?:[.,]\\d+)?\\s*[-+*/×÷]\\s*\\d+(?:[.,]\\d+)?(?:\\s*[-+*/×÷]\\s*\\d+(?:[.,]\\d+)?)*\\s*=\\s*\\d+(?:[.,]\\d+)?\\s*(?:kg)?)/i);\n    if(suffix){const derived=evaluatedEquation(suffix[1]);if(derived!==null&&derived>=20&&derived<=200)return derived}\n    return firstNum(/(?:체중|몸무게|weight|WT)\\s*[:=]?\\s*(\\d{2,3}(?:[.,]\\d+)?)/i,s);\n  }\n  const v=safeCalc(fragment);if(v!==null)return v;\n  return firstNum(/(?:체중|몸무게|weight|WT)\\s*[:=]?\\s*(\\d{2,3}(?:[.,]\\d+)?)/i,s);\n}";
   const originalJoin = `function joinFamily(){
   currentAuthor=val("authorName")||"가족"; currentCode=val("familyCode")||"3434";
   if(unsub)unsub();
@@ -38,7 +36,6 @@
   const betterJoin = `function joinFamily(){
   const requestedAuthor=val("authorName")||"가족";
   const requestedCode=val("familyCode")||"3434";
-  // Same room: keep the existing Firestore listener. Do not read it again.
   if(unsub && currentCode===requestedCode){
     currentAuthor=requestedAuthor;
     $("roomStatus").textContent=\`입장: \${currentCode} / \${currentAuthor}\`;
@@ -57,7 +54,7 @@
     '// iOS Shortcuts may reopen a previously used Safari tab without a page reload.\n' +
     'window.addEventListener("hashchange",captureSelectedNoteLink);\n' +
     'window.addEventListener("pageshow",captureSelectedNoteLink);\n' +
-    '<' + '/script>'; 
+    '<' + '/script>';
   function replaceOnce(text,oldText,newText,label){
     if(text.indexOf(oldText)<0 || text.indexOf(oldText, text.indexOf(oldText)+oldText.length)>=0){
       throw new Error(label + ' 수정 위치가 맞지 않습니다. 자동으로 다른 버전을 덮어쓰지 않습니다.');
@@ -72,8 +69,10 @@
       throw new Error('V44.18 원본을 확인하지 못했습니다.');
     }
     html=replaceOnce(html,originalJoin,betterJoin,'중복 입장');
+    html=replaceOnce(html,ORIG_FIRST,NEW_FIRST,'항등식 수치 반영');
+    html=replaceOnce(html,OLD_WEIGHT,NEW_WEIGHT,'체중 항등식 반영');
     html=replaceOnce(html,originalTail,betterTail,'단축어 메모 화면 이동');
-    html=html.replace('<title>아버지 케어로그 V44 · 혈당 기록판</title>','<title>아버지 케어로그 V44.19 · 메모 단축어 보완</title>');
+    html=html.replace('<title>아버지 케어로그 V44 · 혈당 기록판</title>','<title>아버지 케어로그 V44.20 · 항등식 수치 반영</title>');
     document.open();document.write(html);document.close();
   }catch(err){
     const text=document.getElementById('load-message');
